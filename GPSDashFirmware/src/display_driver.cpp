@@ -98,7 +98,6 @@ void displayFlush(
     lv_color_t *colors) {
     const uint32_t width = static_cast<uint32_t>(area->x2 - area->x1 + 1);
     const uint32_t height = static_cast<uint32_t>(area->y2 - area->y1 + 1);
-    const auto *pixels = reinterpret_cast<const uint16_t *>(colors);
 
     SPI.beginTransaction(SPISettings(kSpiFrequency, MSBFIRST, SPI_MODE0));
     writeAddressWindow(area);
@@ -106,11 +105,11 @@ void displayFlush(
     digitalWrite(kDataCommandPin, HIGH);
     digitalWrite(kChipSelectPin, LOW);
 
-    // ST7789 expects RGB565 pixels with the high byte sent first.
-    for (uint32_t i = 0; i < width * height; ++i) {
-        SPI.transfer(static_cast<uint8_t>(pixels[i] >> 8));
-        SPI.transfer(static_cast<uint8_t>(pixels[i] & 0xFF));
-    }
+    // ST7789 expects RGB565 pixels with the high byte sent first. LVGL is built
+    // with LV_COLOR_16_SWAP=1, so the buffer is already in that byte order and
+    // can go out as one block instead of two SPI.transfer() calls per pixel.
+    static_assert(LV_COLOR_16_SWAP == 1, "displayFlush requires LV_COLOR_16_SWAP=1");
+    SPI.writeBytes(reinterpret_cast<const uint8_t *>(colors), width * height * 2);
 
     digitalWrite(kChipSelectPin, HIGH);
     SPI.endTransaction();

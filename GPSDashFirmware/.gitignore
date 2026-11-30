@@ -3,3 +3,8 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# Tool caches and host preview output
+tools/.cache/
+tools/preview/build/
+tools/preview/out/
