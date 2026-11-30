@@ -3,7 +3,9 @@
 # Builds the GPSDash subset fonts src/fonts/ui_font_{12,14,16}.c with lv_font_conv (MIT):
 #   - Montserrat Medium (OFL, shipped with LVGL) for ASCII, degree sign and middle dot
 #   - Noto Sans SC Medium (SIL OFL 1.1) for every non-ASCII character in src/ui_text.h
-#   - FontAwesome 5 (shipped with LVGL) for LV_SYMBOL_GPS and LV_SYMBOL_PAUSE
+#   - FontAwesome 5 (shipped with LVGL) for LV_SYMBOL_GPS / PAUSE / PLAY and the
+#     UI_SYMBOL_* icons in src/ui_theme.h (bicycle, car, bolt, clock, map marker)
+# and src/fonts/ui_font_num_64.c: Montserrat Medium 64 px, digits, '.' and '-' only.
 # Re-run after changing text in src/ui_text.h. Needs node/npx and python3.
 set -euo pipefail
 
@@ -38,7 +40,14 @@ for SIZE in 12 14 16; do
         --bpp 4 --size "$SIZE" --no-compress --format lvgl --lv-include lvgl.h \
         --font "$LVGL_FONTS/Montserrat-Medium.ttf" -r 0x20-0x7E -r 0xB0 -r 0xB7 \
         --font "$NOTO" --symbols "$SYMBOLS" \
-        --font "$LVGL_FONTS/FontAwesome5-Solid+Brands+Regular.woff" -r 0xF124 -r 0xF04C \
+        --font "$LVGL_FONTS/FontAwesome5-Solid+Brands+Regular.woff" -r 0xF124 -r 0xF04C -r 0xF04B \
+        -r 0xF206 -r 0xF1B9 -r 0xF0E7 -r 0xF017 -r 0xF3C5 \
         -o "$OUT/ui_font_$SIZE.c"
     echo "ui_font_$SIZE.c written"
 done
+
+npx -y lv_font_conv@1.5.2 \
+    --bpp 4 --size 64 --no-compress --format lvgl --lv-include lvgl.h \
+    --font "$LVGL_FONTS/Montserrat-Medium.ttf" --symbols "0123456789.-" \
+    -o "$OUT/ui_font_num_64.c"
+echo "ui_font_num_64.c written"

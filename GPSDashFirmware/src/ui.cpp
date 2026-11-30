@@ -1,6 +1,7 @@
 /*
  * ui.cpp
- * GPSDash user interface (LVGL 8). Layout follows aidlc-docs/UI美化设计方案.md:
+ * GPSDash user interface (LVGL 8). Layout follows aidlc-docs/UI美化设计方案.md
+ * (RIDE page: aidlc-docs/骑行页面.md):
  * shared status bar (0-30), page content (34-296), footer (298-320).
  * All coordinates are absolute screen pixels on the 240x320 portrait panel.
  */
@@ -24,6 +25,10 @@ constexpr lv_coord_t kW = 240;
 constexpr uint32_t kUiPeriodMs = 250;
 constexpr uint8_t kSatRows = 8;
 constexpr lv_coord_t kSkyCx = 120, kSkyCy = 150, kSkyR = 84;  // must match img_sky
+// RIDE speed gauge: 270 degree ring, 0 at the lower left
+constexpr lv_coord_t kGaugeCx = 120, kGaugeCy = 118, kGaugeR = 82, kGaugeW = 10;
+constexpr lv_coord_t kGaugeBaseline = 146;  // baseline of the speed digits
+constexpr float kKmhToMph = 0.621371f;
 
 lv_style_t stScreen, stCard;
 
@@ -45,6 +50,11 @@ struct Refs {
     lv_obj_t *trip, *altitude, *satsUsed, *hdop, *stale, *latName, *latValue, *lonName, *lonValue;
     int32_t speedTenths;
     // SATELLITES
+    // RIDE
+    lv_obj_t *rideGlow, *rideArc, *rideMaxDot, *rideInt, *rideDec, *rideUnit, *rideStateDot, *rideState;
+    lv_obj_t *rideTile[4], *rideTimeIcon;
+    float rideScale;  // gauge full scale in the display unit
+    bool rideLive;
     lv_obj_t *tile[4], *filterLabel, *rowTag[kSatRows], *rowPrn[kSatRows], *rowBar[kSatRows], *rowValue[kSatRows];
     lv_obj_t *more, *empty;
     // SKY
@@ -250,6 +260,86 @@ void speedAnimCb(void *obj, int32_t v) {
     lv_label_set_text_fmt(static_cast<lv_obj_t *>(obj), "%ld.%ld", (long)(v / 10), (long)(v % 10));
 }
 
+// Local time (NMEA UTC + UTC_OFFSET_MINUTES) as hh:mm:ss, or dashes without a valid time.
+void formatLocalTime(char *buf, size_t size) {
+    if (!timeValid) {
+        snprintf(buf, size, "--:--:--");
+        return;
+    }
+    constexpr int kDayMinutes = 24 * 60;
+    const int local = ((hh * 60 + mm + UTC_OFFSET_MINUTES) % kDayMinutes + kDayMinutes) % kDayMinutes;
+    snprintf(buf, size, "%02d:%02d:%02u", local / 60, local % 60, (unsigned)ss);
+}
+
+lv_coord_t textWidth(const char *s, const lv_font_t *font) {
+    lv_point_t size;
+    lv_txt_get_size(&size, s, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+
+// One ring segment of the RIDE gauge; the span is set with setGaugeSpan().
+lv_obj_t *gaugeArc(lv_obj_t *parent, lv_coord_t r, lv_coord_t w, uint32_t color, lv_opa_t opa, bool rounded) {
+    lv_obj_t *arc = lv_arc_create(parent);
+    lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
+    lv_obj_clear_flag(arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(arc, r * 2, r * 2);
+    lv_obj_set_pos(arc, kGaugeCx - r, kGaugeCy - r);
+    lv_arc_set_rotation(arc, 135);
+    lv_arc_set_bg_angles(arc, 0, 270);
+    lv_obj_set_style_arc_width(arc, w, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(arc, c(color), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(arc, opa, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(arc, rounded, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, 0, LV_PART_INDICATOR);
+    return arc;
+}
+
+// Show the gauge segment from fraction `from` to `to` (0..1 of the 270 degrees).
+void setGaugeSpan(lv_obj_t *arc, float from, float to) {
+    lv_arc_set_bg_angles(arc, (uint16_t)lroundf(from * 270), (uint16_t)lroundf(to * 270));
+}
+
+void gaugePoint(float r, float frac, lv_coord_t *x, lv_coord_t *y) {
+    const float rad = (135.0f + 270.0f * frac) * (float)M_PI / 180.0f;
+    *x = kGaugeCx + (lv_coord_t)lroundf(r * cosf(rad));
+    *y = kGaugeCy + (lv_coord_t)lroundf(r * sinf(rad));
+}
+
+// Speed digits and value arc of the RIDE page. tenths is in the display unit.
+// Bicycle / e-bike: 64 px integer + 28 px decimal; car: integer only.
+void rideShowSpeed(int32_t tenths) {
+    char whole[8], decimal[4] = "";
+    if (!ui.rideLive) snprintf(whole, sizeof(whole), "--");
+    else if (rideMode == RIDE_CAR) snprintf(whole, sizeof(whole), "%ld", (long)((tenths + 5) / 10));
+    else {
+        snprintf(whole, sizeof(whole), "%ld", (long)(tenths / 10));
+        snprintf(decimal, sizeof(decimal), ".%ld", (long)(tenths % 10));
+    }
+    lv_label_set_text(ui.rideInt, whole);
+    lv_label_set_text(ui.rideDec, decimal);
+    const lv_font_t *fi = &ui_font_num_64, *fd = &lv_font_montserrat_28;
+    const lv_coord_t wi = textWidth(whole, fi), wd = decimal[0] ? textWidth(decimal, fd) : 0;
+    const lv_coord_t x = kGaugeCx - (wi + wd) / 2;
+    lv_obj_set_pos(ui.rideInt, x, kGaugeBaseline - (fi->line_height - fi->base_line));
+    lv_obj_set_pos(ui.rideDec, x + wi, kGaugeBaseline - (fd->line_height - fd->base_line) + 2);
+
+    const float frac = ui.rideLive ? std::min(tenths / 10.0f / ui.rideScale, 1.0f) : 0.0f;
+    if (frac < 0.005f) {
+        lv_obj_add_flag(ui.rideArc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.rideGlow, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_clear_flag(ui.rideArc, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(ui.rideGlow, LV_OBJ_FLAG_HIDDEN);
+    setGaugeSpan(ui.rideArc, 0, frac);
+    setGaugeSpan(ui.rideGlow, 0, frac);
+}
+
+void rideSpeedAnimCb(void *, int32_t v) {
+    ui.speedTenths = v;
+    rideShowSpeed(v);
+}
+
 // ---------------------------------------------------------------- frame
 
 void hintTimerCb(lv_timer_t *) {
@@ -276,7 +366,8 @@ lv_obj_t *buildFrame(const char *title, const char *const *pageHints, uint8_t pa
     lv_obj_t *titleLabel = text(scr, 28, 6, title, &ui_font_14, theme::kText);
     if (shownPage == INIT) lv_obj_set_style_text_letter_space(titleLabel, 2, 0);
     timeLabel = field(scr, 98, 9, 60, LV_TEXT_ALIGN_RIGHT, &lv_font_montserrat_12, theme::kText2);
-    if (shownPage == INIT) lv_obj_add_flag(timeLabel, LV_OBJ_FLAG_HIDDEN);  // brand title needs the width
+    // INIT: the brand title needs the width. RIDE: the clock is a large tile in the content.
+    if (shownPage == INIT || shownPage == RIDE) lv_obj_add_flag(timeLabel, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_t *chip = box(scr, 164, 5, 68, 20);
     lv_obj_set_style_radius(chip, LV_RADIUS_CIRCLE, 0);
@@ -295,10 +386,10 @@ lv_obj_t *buildFrame(const char *title, const char *const *pageHints, uint8_t pa
     lv_obj_set_style_bg_grad_dir(line, LV_GRAD_DIR_HOR, 0);
     lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
 
-    // Footer: page indicator (MAIN..RAW) and rotating key hints
+    // Footer: page indicator (RIDE..RAW) and rotating key hints
     if (shownPage != INIT) {
         lv_coord_t x = 10;
-        for (uint8_t p = MAIN; p <= RAW; p++) {
+        for (uint8_t p = RIDE; p <= RAW; p++) {
             const bool active = p == shownPage;
             lv_obj_t *d = box(scr, x, 308, active ? 14 : 4, 4);
             lv_obj_set_style_radius(d, 2, 0);
@@ -399,6 +490,80 @@ void buildInit() {
     lv_obj_set_style_bg_grad_color(ui.initBar, c(theme::kOk), LV_PART_INDICATOR);
     lv_obj_set_style_bg_grad_dir(ui.initBar, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
     ui.initElapsed = text(content, 12, 302, "", &ui_font_12, theme::kText3);
+}
+
+void buildRide() {
+    static const char *const pageHints[] = {txt::kHintPage, txt::kHintRideTimer, txt::kHintRideMode};
+    content = buildFrame(rideMode == RIDE_CAR ? txt::kPageDrive : txt::kPageRide, pageHints, 3);
+    const float k = unitMph ? kKmhToMph : 1.0f;
+    const bool car = rideMode == RIDE_CAR;
+    ui.rideScale = car ? 160.0f : 50.0f;
+
+    // Ring: track, e-bike limit zone, glow + value arc, ticks, max-speed marker
+    gaugeArc(content, kGaugeR, kGaugeW, theme::kSurfaceHi, LV_OPA_COVER, true);
+    if (rideMode == RIDE_EBIKE) {
+        lv_obj_t *zone = gaugeArc(content, kGaugeR, kGaugeW, theme::kErr, LV_OPA_30, false);
+        setGaugeSpan(zone, std::min(EBIKE_SPEED_LIMIT_KMH * k / ui.rideScale, 1.0f), 1);
+    }
+    ui.rideGlow = gaugeArc(content, kGaugeR + 4, kGaugeW + 8, theme::kAccent, LV_OPA_10, true);
+    ui.rideArc = gaugeArc(content, kGaugeR, kGaugeW, theme::kAccent, LV_OPA_COVER, true);
+    const uint8_t steps = car ? 8 : 5;  // every 20 / every 10
+    for (uint8_t i = 0; i <= steps; i++) {
+        lv_coord_t x, y;
+        gaugePoint(kGaugeR - 16, (float)i / steps, &x, &y);
+        dot(content, x - 1, y - 1, 3, theme::kText3);
+    }
+    ui.rideMaxDot = dot(content, 0, 0, 10, theme::kAmber);
+    lv_obj_set_style_border_color(ui.rideMaxDot, c(theme::kBgTop), 0);
+    lv_obj_set_style_border_width(ui.rideMaxDot, 2, 0);
+
+    // Mode pill
+    char modeText[32];
+    snprintf(modeText, sizeof(modeText), "%s %s",
+             car ? UI_SYMBOL_CAR : rideMode == RIDE_EBIKE ? UI_SYMBOL_BOLT : UI_SYMBOL_BIKE,
+             car ? txt::kModeCar : rideMode == RIDE_EBIKE ? txt::kModeEbike : txt::kModeBike);
+    lv_obj_t *modePill = box(content, kGaugeCx - 34, 62, 68, 19);
+    lv_obj_set_style_radius(modePill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(modePill, c(theme::kAccent), 0);
+    lv_obj_set_style_bg_opa(modePill, LV_OPA_20, 0);
+    lv_obj_set_style_border_color(modePill, c(theme::kAccent), 0);
+    lv_obj_set_style_border_width(modePill, 1, 0);
+    lv_label_set_text(field(modePill, 0, 1, 68, LV_TEXT_ALIGN_CENTER, &ui_font_12, theme::kAccent), modeText);
+
+    // Speed, unit, scale ends and the state line between them
+    ui.rideInt = text(content, 0, 0, "", &ui_font_num_64, theme::kText);
+    ui.rideDec = text(content, 0, 0, "", &lv_font_montserrat_28, theme::kText);
+    ui.rideUnit = field(content, 0, 151, kW, LV_TEXT_ALIGN_CENTER, &lv_font_montserrat_14, theme::kAccent);
+    lv_label_set_text(ui.rideUnit, unitMph ? "mph" : "km/h");
+    lv_coord_t ex, ey;
+    gaugePoint(kGaugeR - kGaugeW / 2, 0, &ex, &ey);
+    lv_label_set_text(field(content, ex - 20, ey + 8, 40, LV_TEXT_ALIGN_CENTER, &lv_font_montserrat_10, theme::kText3),
+                      "0");
+    gaugePoint(kGaugeR - kGaugeW / 2, 1, &ex, &ey);
+    lv_label_set_text(field(content, ex - 20, ey + 8, 40, LV_TEXT_ALIGN_CENTER, &lv_font_montserrat_10, theme::kText3),
+                      car ? "160" : "50");
+    ui.rideStateDot = dot(content, 0, 182, 6, theme::kAmber);
+    ui.rideState = field(content, 60, 176, 120, LV_TEXT_ALIGN_CENTER, &ui_font_12, theme::kText2);
+
+    // 2x2 tiles: clock / ride time / distance / average
+    static const char *const names[] = {txt::kClock, txt::kRideTime, txt::kDistance, txt::kAvg};
+    static const char *const icons[] = {UI_SYMBOL_CLOCK, LV_SYMBOL_PLAY, UI_SYMBOL_PIN, nullptr};
+    const char *const units[] = {nullptr, nullptr, "km", unitMph ? "mph" : "km/h"};
+    for (uint8_t i = 0; i < 4; i++) {
+        lv_obj_t *tile = card(content, 8 + (i % 2) * 114, 198 + (i / 2) * 50, 110, 46);
+        lv_obj_t *icon = nullptr;
+        if (icons[i]) icon = text(tile, 9, 4, icons[i], &ui_font_12, i == 1 ? theme::kOk : theme::kAccent);
+        else dot(tile, 10, 10, 6, theme::kAccent);
+        text(tile, icons[i] ? 25 : 21, 4, names[i], &ui_font_12, theme::kText2);
+        if (units[i])
+            lv_label_set_text(field(tile, 50, 6, 52, LV_TEXT_ALIGN_RIGHT, &lv_font_montserrat_10, theme::kText3),
+                              units[i]);
+        ui.rideTile[i] = text(tile, 9, 20, "", &lv_font_montserrat_20, theme::kText);
+        if (i == 1) ui.rideTimeIcon = icon;
+    }
+    ui.speedTenths = 0;
+    ui.rideLive = false;
+    rideShowSpeed(0);  // "--" until refreshRide() sees a fix
 }
 
 void buildMain() {
@@ -581,13 +746,9 @@ void refreshFrame() {
     setColor(chipLabel, color);
     lv_obj_set_style_bg_color(chipDot, c(color), 0);
 
-    if (timeValid) {
-        // NMEA time is UTC; shift by the configured offset and wrap around midnight.
-        constexpr int kDayMinutes = 24 * 60;
-        const int local = ((hh * 60 + mm + UTC_OFFSET_MINUTES) % kDayMinutes + kDayMinutes) % kDayMinutes;
-        lv_label_set_text_fmt(timeLabel, "%02d:%02d:%02u", local / 60, local % 60, (unsigned)ss);
-    } else
-        lv_label_set_text(timeLabel, "--:--:--");
+    char clock[12];
+    formatLocalTime(clock, sizeof(clock));
+    lv_label_set_text(timeLabel, clock);
 }
 
 void refreshInit() {
@@ -615,8 +776,90 @@ void refreshInit() {
     lv_label_set_text_fmt(ui.initElapsed, txt::kElapsedFmt, seconds / 60, seconds % 60);
 }
 
+void refreshRide() {
+    const float k = unitMph ? kKmhToMph : 1.0f;
+    const bool live = fix && isfinite(speed);
+    const bool over = live && rideMode == RIDE_EBIKE && speed > EBIKE_SPEED_LIMIT_KMH;
+    if (live != ui.rideLive) {
+        ui.rideLive = live;
+        lv_anim_del(ui.rideInt, rideSpeedAnimCb);
+        rideShowSpeed(ui.speedTenths);
+    }
+
+    // Speed with the same short tween as MAIN
+    if (live) {
+        const int32_t target = (int32_t)lroundf(speed * k * 10);
+        if (target != ui.speedTenths && !lv_anim_get(ui.rideInt, rideSpeedAnimCb)) {
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, ui.rideInt);
+            lv_anim_set_exec_cb(&a, rideSpeedAnimCb);
+            lv_anim_set_values(&a, ui.speedTenths, target);
+            lv_anim_set_time(&a, 400);
+            lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+            lv_anim_start(&a);
+        }
+    } else if (ui.speedTenths != 0) {
+        ui.speedTenths = 0;
+        rideShowSpeed(0);
+    }
+
+    const uint32_t numColor = !live || ridePaused ? theme::kText3 : over ? theme::kErr : theme::kText;
+    setColor(ui.rideInt, numColor);
+    setColor(ui.rideDec, numColor);
+    setColor(ui.rideUnit, over ? theme::kErr : theme::kAccent);
+    lv_obj_set_style_arc_color(ui.rideArc, c(over ? theme::kErr : theme::kAccent), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(ui.rideGlow, c(over ? theme::kErr : theme::kAccent), LV_PART_MAIN);
+
+    if (live && rideMaxSpeed > 0) {
+        lv_coord_t x, y;
+        gaugePoint(kGaugeR - kGaugeW / 2, std::min(rideMaxSpeed * k / ui.rideScale, 1.0f), &x, &y);
+        lv_obj_set_pos(ui.rideMaxDot, x - 5, y - 5);
+        lv_obj_clear_flag(ui.rideMaxDot, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui.rideMaxDot, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // State line: waiting for fix > paused > overspeed > max speed
+    char state[40];
+    uint32_t stateColor = theme::kAmber;
+    bool showDot = false;
+    if (!live) snprintf(state, sizeof(state), "%s", txt::kWaitFix);
+    else if (ridePaused) snprintf(state, sizeof(state), LV_SYMBOL_PAUSE " %s", txt::kPaused);
+    else if (over) {
+        snprintf(state, sizeof(state), txt::kOverSpeedFmt, (int)lroundf(EBIKE_SPEED_LIMIT_KMH * k));
+        stateColor = theme::kErr;
+    } else {
+        snprintf(state, sizeof(state), "%s %.1f", txt::kMax, rideMaxSpeed * k);
+        stateColor = theme::kText2;
+        showDot = true;
+    }
+    lv_label_set_text(ui.rideState, state);
+    setColor(ui.rideState, stateColor);
+    if (showDot) {
+        lv_obj_set_x(ui.rideStateDot, kGaugeCx - textWidth(state, &ui_font_12) / 2 - 10);
+        lv_obj_clear_flag(ui.rideStateDot, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui.rideStateDot, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // Tiles
+    char clock[12];
+    formatLocalTime(clock, sizeof(clock));
+    lv_label_set_text(ui.rideTile[0], clock);
+    const unsigned long secs = rideMovingMs / 1000;
+    lv_label_set_text_fmt(ui.rideTile[1], "%02lu:%02lu:%02lu", secs / 3600, secs / 60 % 60, secs % 60);
+    setColor(ui.rideTile[1], ridePaused ? theme::kAmber : theme::kText);
+    lv_label_set_text(ui.rideTimeIcon, ridePaused ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+    setColor(ui.rideTimeIcon, ridePaused ? theme::kAmber : theme::kOk);
+    lv_label_set_text_fmt(ui.rideTile[2], rideDistanceKm < 100 ? "%.2f" : "%.1f", rideDistanceKm);
+    // Moving average: distance over the time spent moving, stops excluded
+    const double hours = rideMovingMs / 3600000.0;
+    lv_label_set_text_fmt(ui.rideTile[3], "%.1f", hours > 0 ? rideDistanceKm / hours * k : 0.0);
+}
+
 void refreshMain() {
-    const float k = unitMph ? 0.621371f : 1.0f;
+    const float k = unitMph ? kKmhToMph : 1.0f;
 
     // Speed with a short tween between readings
     if (fix && isfinite(speed)) {
@@ -866,6 +1109,7 @@ void refreshPage() {
     refreshFrame();
     switch (shownPage) {
         case INIT: refreshInit(); break;
+        case RIDE: refreshRide(); break;
         case MAIN: refreshMain(); break;
         case SATELLITES: refreshSatellites(); break;
         case SKY: refreshSky(); break;
@@ -906,6 +1150,7 @@ void uiShowPage(Page p) {
     shownPage = p;
     switch (p) {
         case INIT: buildInit(); break;
+        case RIDE: buildRide(); break;
         case MAIN: buildMain(); break;
         case SATELLITES: buildSatellites(); break;
         case SKY: buildSky(); break;

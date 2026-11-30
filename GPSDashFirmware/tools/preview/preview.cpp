@@ -29,6 +29,11 @@ uint8_t rawAt = 0;
 Page page = INIT;
 Filter filter = ALL;
 uint8_t rawFilter = 0;
+uint8_t rideMode = RIDE_BIKE;
+bool ridePaused = false;
+uint32_t rideMovingMs = 0;
+double rideDistanceKm = 0;
+float rideMaxSpeed = 0;
 
 static constexpr int W = 240, H = 320;
 static uint16_t frame[W * H];
@@ -97,6 +102,11 @@ static void mockLiveData() {
     nmeaCount = 2560;
     errCount = 0;
     lastGpsMs = 1;
+    rideMode = RIDE_BIKE;
+    ridePaused = false;
+    rideMaxSpeed = 32.5f;
+    rideDistanceKm = 12.56;
+    rideMovingMs = (42 * 60 + 15) * 1000UL;  // 12.56 km in 00:42:15 -> 17.8 km/h
 
     for (uint8_t i = 0; i < HIST_LEN; i++) {
         speedHist[i] = 30 + 18 * sinf(i * 0.22f) + 6 * sinf(i * 0.9f);
@@ -169,6 +179,33 @@ int main(int argc, char **argv) {
     fix = false;
     show(INIT, 1400);
     shot(out, "1_init_receiving");
+
+    // RIDE page: bicycle, paused, no fix, e-bike over the limit, car
+    mockLiveData();
+    speed = 23.6f;
+    show(RIDE, 1500);
+    shot(out, "1b_ride");
+    ridePaused = true;
+    speed = 0;
+    run(1000);
+    shot(out, "1b_ride_paused");
+    ridePaused = false;
+    fix = false;
+    run(1000);
+    shot(out, "1b_ride_nofix");
+    fix = true;
+    rideMode = RIDE_EBIKE;
+    speed = 27.3f;
+    rideMaxSpeed = 28.1f;
+    show(RIDE, 1500);
+    shot(out, "1b_ride_ebike_overspeed");
+    rideMode = RIDE_CAR;
+    speed = 86.0f;
+    rideMaxSpeed = 112.0f;
+    rideDistanceKm = 128.4;
+    rideMovingMs = (2 * 3600 + 21 * 60 + 5) * 1000UL;
+    show(RIDE, 1500);
+    shot(out, "1b_ride_car");
 
     mockLiveData();
     show(MAIN, 100);

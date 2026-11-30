@@ -8,7 +8,9 @@
 
 #include <stdint.h>
 
-enum Page : uint8_t { INIT, MAIN, SATELLITES, SKY, RAW };
+enum Page : uint8_t { INIT, RIDE, MAIN, SATELLITES, SKY, RAW };
+// Vehicle type on the RIDE page; selects the gauge range and the overspeed hint.
+enum RideMode : uint8_t { RIDE_BIKE, RIDE_EBIKE, RIDE_CAR, RIDE_MODE_COUNT };
 enum Filter : uint8_t { ALL, GPS, BDS };
 
 // GNSS system of a satellite, from the NMEA talker ID or, for "GN"
@@ -28,6 +30,10 @@ struct Sat {
 static constexpr uint32_t GPS_BAUD = 9600;
 // Local time shown in the status bar = NMEA UTC time + this offset (UTC+8 by default).
 static constexpr int16_t UTC_OFFSET_MINUTES = 8 * 60;
+// E-bike speed limit (GB 17761-2018); above it the RIDE page turns red. Display only.
+#ifndef EBIKE_SPEED_LIMIT_KMH
+#define EBIKE_SPEED_LIMIT_KMH 25.0f
+#endif
 static constexpr uint8_t MAX_SATS = 40;
 static constexpr uint8_t HIST_LEN = 48;
 static constexpr uint8_t RAW_LINES = 17;
@@ -50,6 +56,13 @@ extern double distanceKm, speedSum;
 extern uint32_t speedN;
 extern float speedHist[HIST_LEN], altHist[HIST_LEN];
 extern uint8_t histAt, histN;
+// RIDE page statistics, independent of the MAIN trip statistics. Ride time and
+// distance only grow while not paused, fixed and moving; rideMode is kept in NVS.
+extern uint8_t rideMode;
+extern bool ridePaused;
+extern uint32_t rideMovingMs;
+extern double rideDistanceKm;
+extern float rideMaxSpeed;
 
 // Receiver counters and raw sentences. startMs is millis() at boot; main.cpp
 // aligns the LVGL tick to millis(), so ui.cpp may compare it with lv_tick_get().

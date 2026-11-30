@@ -4,7 +4,8 @@
 
 ## 功能
 
-- 五个页面：INIT（初始化）、MAIN（主界面）、SATELLITES（卫星）、SKY PLOT（天空图）、RAW DATA（原始数据），界面为中文
+- 六个页面：INIT（初始化）、RIDE（骑行）、MAIN（主界面）、SATELLITES（卫星）、SKY PLOT（天空图）、RAW DATA（原始数据），界面为中文
+- 骑行页：环形速度表 + 时间 / 用时 / 距离 / 平均速度，支持自行车 / 电动车 / 汽车三种模式，电动车超过 25 km/h 时红色提醒
 - 解析 GGA / RMC / GSA / GSV / VTG / ZDA 语句，带校验和检查
 - 实时速度、最高速度、平均速度、累计距离统计，支持 km/h 与 mph 切换
 - 速度曲线和海拔曲线
@@ -19,7 +20,7 @@
 
 ### 初始化页面 INIT
 
-开机后显示系统、串口、NMEA 数据、卫星搜索和首次定位的状态。收到有效 NMEA 语句后自动进入仪表盘，也可以按 KEY1 跳过。
+开机后显示系统、串口、NMEA 数据、卫星搜索和首次定位的状态。收到有效 NMEA 语句后自动进入骑行页，也可以按 KEY1 跳过。
 
 <table>
   <tr>
@@ -28,6 +29,19 @@
   </tr>
 </table>
 
+### 骑行 RIDE
+骑行时使用的页面。环形速度表显示当前速度和本次最高速度（琥珀色圆点），下方显示北京时间、骑行用时、距离和平均速度。用时只在定位有效、未暂停且速度不低于 2 km/h 时累计，平均速度不含停车时间；骑行统计独立于仪表盘的里程统计。KEY2 长按在自行车（0–50 km/h）、电动车（0–50 km/h，超过 `EBIKE_SPEED_LIMIT_KMH` 默认 25 km/h 时变红）、汽车（0–160 km/h，页名变为“驾驶”）之间切换，模式断电保存。
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/1b_ride.png" width="240"><br>自行车</td>
+    <td align="center"><img src="docs/images/1b_ride_paused.png" width="240"><br>已暂停</td>
+    <td align="center"><img src="docs/images/1b_ride_nofix.png" width="240"><br>等待定位</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/1b_ride_ebike_overspeed.png" width="240"><br>电动车超速</td>
+    <td align="center"><img src="docs/images/1b_ride_car.png" width="240"><br>汽车</td>
+  </tr>
+</table>
 ### 仪表盘 MAIN
 
 显示当前速度、最高和平均速度、速度和海拔趋势曲线、里程、海拔、卫星数、经纬度和 HDOP。失去定位时速度显示为 `--.-`，位置标记为“已过期”。
@@ -154,17 +168,19 @@ KEY1 负责页面切换，KEY2 负责页面内功能。
 
 | 页面 | KEY1 短按 | KEY1 长按 | KEY2 短按 | KEY2 双击 | KEY2 长按 |
 |---|---|---|---|---|---|
-| INIT | 进入 MAIN | 进入 MAIN | - | - | - |
-| MAIN | 下一页 SATELLITES | 进入 RAW DATA | 暂停 / 继续曲线 | 重置统计 | 切换 km/h / mph |
+| INIT | 进入 RIDE | 进入 RIDE | - | - | - |
+| RIDE | 下一页 MAIN | 进入 RAW DATA | 暂停 / 继续计时 | 骑行统计清零 | 切换 自行车 / 电动车 / 汽车 |
+| MAIN | 下一页 SATELLITES | 返回 RIDE | 暂停 / 继续曲线 | 重置统计 | 切换 km/h / mph |
 | SATELLITES | 下一页 SKY PLOT | 返回 MAIN | 切换卫星过滤 | - | - |
 | SKY PLOT | 下一页 RAW DATA | 返回 SATELLITES | 切换卫星过滤 | - | - |
-| RAW DATA | 回到 MAIN | 返回 SKY PLOT | 暂停 / 继续 | 切换语句过滤（ALL/GGA/RMC/GSA/GSV） | 清空数据 |
+| RAW DATA | 回到 RIDE | 返回 SKY PLOT | 暂停 / 继续 | 切换语句过滤（ALL/GGA/RMC/GSA/GSV） | 清空数据 |
 
-启动后停在 INIT 页面，收到有效 NMEA 语句后自动进入 MAIN（INIT 至少显示 1.5 秒），也可以按 KEY1 跳过等待。长按阈值 1 秒，双击间隔 300 毫秒，消抖 30 毫秒。
+启动后停在 INIT 页面，收到有效 NMEA 语句后自动进入 RIDE（INIT 至少显示 1.5 秒），也可以按 KEY1 跳过等待。长按阈值 1 秒，双击间隔 300 毫秒，消抖 30 毫秒。
 
 ### 自动熄屏
 
 120 秒没有按键操作时自动熄屏（关背光 + 屏幕休眠）。熄屏后按 KEY1 或 KEY2 的第一下只负责亮屏，不执行上表中的功能；亮屏后再按才是正常操作。熄屏期间 GPS 接收、行程统计和曲线记录不中断。
+在 RIDE 页面上，速度不低于 2 km/h 也算作操作：骑行中不熄屏，停车 120 秒后熄屏，再次出发时自动亮屏。
 
 开关和时长在 `src/main.cpp` 顶部：
 

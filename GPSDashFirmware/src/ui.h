@@ -1,6 +1,6 @@
 /*
  * ui.h
- * GPSDash LVGL user interface: five pages built from the shared state in
+ * GPSDash LVGL user interface: six pages built from the shared state in
  * gps_state.h. Contains no Arduino dependencies, so the same code also runs in
  * the host preview (tools/preview).
  */

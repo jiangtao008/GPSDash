@@ -1,7 +1,9 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <lvgl.h>
 #include <math.h>
 #include <stdio.h>
+#include <algorithm>
 #include <initializer_list>
 #include <string.h>
 
@@ -39,6 +41,11 @@ uint8_t rawAt = 0;
 Page page = INIT;
 Filter filter = ALL;
 uint8_t rawFilter = 0;
+uint8_t rideMode = RIDE_BIKE;
+bool ridePaused = false;
+uint32_t rideMovingMs = 0;
+double rideDistanceKm = 0;
+float rideMaxSpeed = 0;
 
 // ---- Firmware-private state ----
 static uint32_t firstFixMs = 0, lastSatelliteUpdateMs = 0, lastStatsMs = 0, pageShownMs = 0;
@@ -58,6 +65,28 @@ static bool lastSentenceWasGsa = false;
 static uint32_t lastLvglTickMs = 0;
 static bool screenAsleep = false;  // stays false when SCREEN_SLEEP_ENABLED is 0
 static uint32_t lastKeyActivityMs = 0;
+
+// The ride mode survives power cycles in NVS; ride statistics do not.
+static constexpr char kPrefsNamespace[] = "gpsdash";
+static constexpr char kPrefsRideMode[] = "rideMode";
+
+static void loadRideMode() {
+    Preferences prefs;
+    if (!prefs.begin(kPrefsNamespace, true)) return;  // namespace not created yet: keep the default
+    const uint8_t stored = prefs.getUChar(kPrefsRideMode, RIDE_BIKE);
+    prefs.end();
+    if (stored < RIDE_MODE_COUNT) rideMode = stored;
+}
+
+static void saveRideMode() {
+    Preferences prefs;
+    if (!prefs.begin(kPrefsNamespace, false)) {
+        Serial.println("[ride] NVS open failed; mode not saved");
+        return;
+    }
+    prefs.putUChar(kPrefsRideMode, rideMode);
+    prefs.end();
+}
 
 static void setPage(Page p) {
     page = p;
@@ -342,12 +371,18 @@ static void resetStats() {
     histAt = histN = 0;
 }
 
+static void resetRide() {
+    rideMovingMs = 0;
+    rideDistanceKm = 0;
+    rideMaxSpeed = 0;
+}
+
 static void handleKeys() {
     uint32_t now = millis();
     Ev a = updateKey(k1, now, false);
-    // K2 double click only has a function on MAIN and RAW; elsewhere report
-    // a click on release instead of waiting out the double-click window.
-    Ev b = updateKey(k2, now, page == MAIN || page == RAW);
+    // K2 double click only has a function on RIDE, MAIN and RAW; elsewhere
+    // report a click on release instead of waiting out the double-click window.
+    Ev b = updateKey(k2, now, page == RIDE || page == MAIN || page == RAW);
 
 #if SCREEN_SLEEP_ENABLED
     // A held key counts as activity, so the screen never sleeps mid-press.
@@ -372,21 +407,23 @@ static void handleKeys() {
     // A press already consumed (e.g. the one that woke the screen) is skipped.
     if (page == INIT && k1.stablePressed && !k1.longSent) {
         k1.longSent = true;
-        Serial.println("[button] KEY1 GPIO13 pressed; opening MAIN");
-        setPage(MAIN);
+        Serial.println("[button] KEY1 GPIO13 pressed; opening RIDE");
+        setPage(RIDE);
         return;
     }
 
     const Page pageAtKeyEvent = page;
     if (a == EV_SHORT || a == EV_DOUBLE) {
-        if (pageAtKeyEvent == INIT) setPage(MAIN);
+        if (pageAtKeyEvent == INIT) setPage(RIDE);
+        else if (pageAtKeyEvent == RIDE) setPage(MAIN);
         else if (pageAtKeyEvent == MAIN) setPage(SATELLITES);
         else if (pageAtKeyEvent == SATELLITES) setPage(SKY);
         else if (pageAtKeyEvent == SKY) setPage(RAW);
-        else setPage(MAIN);
+        else setPage(RIDE);
     } else if (a == EV_LONG) {
-        if (pageAtKeyEvent == INIT) setPage(MAIN);
-        else if (pageAtKeyEvent == MAIN) setPage(RAW);
+        if (pageAtKeyEvent == INIT) setPage(RIDE);
+        else if (pageAtKeyEvent == RIDE) setPage(RAW);
+        else if (pageAtKeyEvent == MAIN) setPage(RIDE);
         else if (pageAtKeyEvent == SATELLITES) setPage(MAIN);
         else if (pageAtKeyEvent == SKY) setPage(SATELLITES);
         else if (pageAtKeyEvent == RAW) setPage(SKY);
@@ -397,16 +434,24 @@ static void handleKeys() {
         b = EV_NONE;
     }
     if (b == EV_SHORT) {
-        if (page == MAIN) curvePaused = !curvePaused;
+        if (page == RIDE) ridePaused = !ridePaused;
+        else if (page == MAIN) curvePaused = !curvePaused;
         else if (page == SATELLITES || page == SKY) filter = (Filter)((filter + 1) % 3);
         else if (page == RAW) rawPaused = !rawPaused;
     }
     if (b == EV_DOUBLE) {
-        if (page == MAIN) resetStats();
+        if (page == RIDE) resetRide();
+        else if (page == MAIN) resetStats();
         else if (page == RAW) rawFilter = (rawFilter + 1) % 5;
     }
     if (b == EV_LONG) {
-        if (page == MAIN) unitMph = !unitMph;
+        if (page == RIDE) {
+            rideMode = (rideMode + 1) % RIDE_MODE_COUNT;
+            saveRideMode();
+            Serial.printf("[ride] mode %u\n", (unsigned)rideMode);
+            setPage(RIDE);  // rebuild: title, gauge range and ticks depend on the mode
+        } else if (page == MAIN)
+            unitMph = !unitMph;
         else if (page == RAW)
             for (auto &line : rawLines) line[0] = 0;
     }
@@ -458,6 +503,8 @@ static void expireLiveData() {
 static void statsTick() {
     uint32_t now = millis();
     if (now - lastStatsMs < 1000) return;
+    // Cap the step so a long stall in loop() cannot add a jump to the ride time.
+    const uint32_t elapsedMs = std::min<uint32_t>(now - lastStatsMs, 2000);
     lastStatsMs = now;
     if (!fix || now - lastGpsMs > 2500) {
         fix = ggaFix = rmcFix = false;
@@ -466,6 +513,9 @@ static void statsTick() {
     if (speed > maxSpeed) maxSpeed = speed;
     speedSum += speed;
     speedN++;
+    const bool rideCounting = !ridePaused;
+    if (rideCounting && speed > rideMaxSpeed) rideMaxSpeed = speed;
+    if (rideCounting && speed >= MIN_MOVING_KMH) rideMovingMs += elapsedMs;
     static double oldLat = NAN, oldLon = NAN;
     if (isfinite(lat) && isfinite(lon)) {
         // The reference point still follows the position while standing
@@ -475,7 +525,10 @@ static void statsTick() {
                    dl = (lon - oldLon) * PI / 180;
             double a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2);
             double d = 2 * r * atan2(sqrt(a), sqrt(1 - a));
-            if (d < 0.1) distanceKm += d;
+            if (d < 0.1) {
+                distanceKm += d;
+                if (rideCounting) rideDistanceKm += d;
+            }
         }
         oldLat = lat;
         oldLon = lon;
@@ -517,6 +570,7 @@ void setup() {
     GpsSerial.begin(GPS_BAUD, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
     lastStatsMs = millis();
     lastKeyActivityMs = millis();
+    loadRideMode();
     uiInit();
     setPage(INIT);
 }
@@ -528,10 +582,21 @@ void loop() {
     statsTick();
 
     // Leave the startup page once NMEA data arrives, after the intro has played.
-    if (page == INIT && (fix || nmeaCount > 0) && millis() - pageShownMs >= INIT_MIN_SHOW_MS) setPage(MAIN);
+    if (page == INIT && (fix || nmeaCount > 0) && millis() - pageShownMs >= INIT_MIN_SHOW_MS) setPage(RIDE);
 
     const uint32_t now = millis();
 #if SCREEN_SLEEP_ENABLED
+    // Moving while the RIDE page is shown counts as activity: the screen stays on
+    // during a ride, sleeps after SCREEN_SLEEP_TIMEOUT_MS parked, and turns back
+    // on when the rider sets off again.
+    if (page == RIDE && fix && speed >= MIN_MOVING_KMH) {
+        lastKeyActivityMs = now;
+        if (screenAsleep) {
+            displaySetSleep(false);
+            screenAsleep = false;
+            Serial.println("[screen] moving on RIDE; screen on");
+        }
+    }
     if (!screenAsleep && now - lastKeyActivityMs >= SCREEN_SLEEP_TIMEOUT_MS) {
         displaySetSleep(true);
         screenAsleep = true;

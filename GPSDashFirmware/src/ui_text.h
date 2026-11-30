@@ -16,6 +16,8 @@ namespace txt {
 
 // Page titles
 inline constexpr char kPageInit[] = "启动";
+inline constexpr char kPageRide[] = "骑行";
+inline constexpr char kPageDrive[] = "驾驶";
 inline constexpr char kPageMain[] = "仪表盘";
 inline constexpr char kPageSats[] = "卫星信号";
 inline constexpr char kPageSky[] = "天空图";
@@ -31,6 +33,8 @@ inline constexpr char kTimeout[] = "数据超时";
 // Key hints (rotate in the footer)
 inline constexpr char kHintSkip[] = "K1 跳过";
 inline constexpr char kHintPage[] = "K1 翻页 · 长按上一页";
+inline constexpr char kHintRideTimer[] = "K2 暂停计时 · 双击清零";
+inline constexpr char kHintRideMode[] = "K2 长按 切换模式";
 inline constexpr char kHintMainCurve[] = "K2 暂停曲线 · 双击清零";
 inline constexpr char kHintMainUnit[] = "K2 长按 切换单位";
 inline constexpr char kHintConstellation[] = "K2 切换星座";
@@ -52,6 +56,14 @@ inline constexpr char kSatCountFmt[] = "%02u 颗";
 inline constexpr char kLocked[] = "已锁定";
 inline constexpr char kElapsedFmt[] = "已用时 %02lu:%02lu";
 
+// RIDE
+inline constexpr char kModeBike[] = "自行车";
+inline constexpr char kModeEbike[] = "电动车";
+inline constexpr char kModeCar[] = "汽车";
+inline constexpr char kClock[] = "时间";
+inline constexpr char kRideTime[] = "用时";
+inline constexpr char kDistance[] = "距离";
+inline constexpr char kOverSpeedFmt[] = "超速 限速 %d";
 // MAIN
 inline constexpr char kSpeed[] = "当前速度";
 inline constexpr char kWaitFix[] = "等待定位";
