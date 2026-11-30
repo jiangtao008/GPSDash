@@ -4,13 +4,68 @@
 
 ## 功能
 
-- 五个页面：INIT（初始化）、MAIN（主界面）、SATELLITES（卫星）、SKY PLOT（天空图）、RAW DATA（原始数据）
+- 五个页面：INIT（初始化）、MAIN（主界面）、SATELLITES（卫星）、SKY PLOT（天空图）、RAW DATA（原始数据），界面为中文
 - 解析 GGA / RMC / GSA / GSV / VTG / ZDA 语句，带校验和检查
 - 实时速度、最高速度、平均速度、累计距离统计，支持 km/h 与 mph 切换
 - 速度曲线和海拔曲线
-- 卫星信号强度与天空分布图，可按 ALL / GPS / BDS 过滤
+- 按星座区分卫星（GPS / 北斗 / GLONASS / Galileo / QZSS / SBAS），信号强度和天空图可按 全部 / GPS / 北斗 过滤
 - 原始 NMEA 数据查看，可暂停、按语句类型过滤
 - 数据超时处理：5 秒无有效 NMEA 时清除定位数据，15 秒无 GSV 时清除卫星数据；行程统计和接收计数保留
+
+## 界面预览
+
+以下截图由 `GPSDashFirmware/tools/preview/build.sh` 在电脑上用模拟数据渲染（2 倍尺寸），布局与设备上一致。
+
+### 初始化页面 INIT
+
+开机后显示系统、串口、NMEA 数据、卫星搜索和首次定位的状态。收到有效 NMEA 语句后自动进入仪表盘，也可以按 KEY1 跳过。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/1_init.png" width="240"><br>等待 GPS 数据</td>
+    <td align="center"><img src="docs/images/1_init_receiving.png" width="240"><br>正在接收数据、搜索卫星</td>
+  </tr>
+</table>
+
+### 仪表盘 MAIN
+
+显示当前速度、最高和平均速度、速度和海拔趋势曲线、里程、海拔、卫星数、经纬度和 HDOP。失去定位时速度显示为 `--.-`，位置标记为“已过期”。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/2_main.png" width="240"><br>3D 定位中</td>
+    <td align="center"><img src="docs/images/2_main_nofix.png" width="240"><br>未定位，曲线已暂停</td>
+    <td align="center"><img src="docs/images/2_main_transition.png" width="240"><br>页面切换过渡</td>
+  </tr>
+</table>
+
+### 卫星信号 SATELLITES
+
+顶部统计可见卫星数、使用卫星数、定位类型和 HDOP，下方按信号强度（C/N0）列出卫星，颜色区分星座。KEY2 切换星座过滤。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/3_satellites.png" width="240"><br>全部星座</td>
+    <td align="center"><img src="docs/images/3_satellites_bds.png" width="240"><br>只看北斗</td>
+  </tr>
+</table>
+
+### 天空图 SKY PLOT
+
+按方位角和仰角把卫星画在圆形天空图上，实心点为参与定位的卫星，空心点为仅可见的卫星。
+
+<img src="docs/images/4_sky.png" width="240">
+
+### 原始数据 RAW DATA
+
+显示接收字节数、语句数、校验错误数和最近的 NMEA 原始语句，用于调试模块输出。KEY2 短按暂停，双击切换语句过滤。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/5_raw.png" width="240"><br>实时滚动</td>
+    <td align="center"><img src="docs/images/5_raw_paused_gga.png" width="240"><br>已暂停，过滤 GGA</td>
+  </tr>
+</table>
 
 ## 目录结构
 
@@ -19,12 +74,24 @@ GPSDash/
 ├── GPSDashFirmware/        PlatformIO 固件工程（Arduino + LVGL 8.3）
 │   ├── platformio.ini
 │   ├── include/lv_conf.h   LVGL 配置
-│   └── src/
-│       ├── main.cpp            GPS 解析、页面 UI、按键逻辑
-│       └── display_driver.*    ST7789 屏幕驱动与 LVGL 刷新回调
+│   ├── src/
+│   │   ├── main.cpp            GPS 解析、按键逻辑
+│   │   ├── ui.cpp / ui.h       全部 LVGL 页面
+│   │   ├── gps_state.h         main.cpp 与 ui.cpp 共享的状态
+│   │   ├── ui_text.h           界面文字
+│   │   ├── ui_theme.h          配色、字体、图片声明
+│   │   ├── fonts/              生成的字体文件
+│   │   ├── assets/             生成的图片资源
+│   │   └── display_driver.*    ST7789 屏幕驱动与 LVGL 刷新回调
+│   └── tools/
+│       ├── gen_fonts.sh        生成字体（修改 ui_text.h 后需重新运行）
+│       ├── gen_assets.py       生成图片资源
+│       └── preview/build.sh    在电脑上渲染界面截图
 ├── hardware/               OpenSCAD 外壳模型
 │   ├── enclosure_front.scad    外壳前面板（概念版）
 │   └── screen_mount.scad       2.4 寸屏幕边框（试装用）
+├── aidlc-docs/             UI 设计方案
+├── docs/images/            README 使用的界面截图
 ├── 需求文档_v1.0.md         完整需求说明
 └── LICENSE
 ```
@@ -68,6 +135,18 @@ pio device monitor      # 串口监视，115200 波特率
 
 如果 GPS 模块的波特率被改过，修改 `src/main.cpp` 中的 `GPS_BAUD`。
 
+### 不接开发板预览界面
+
+`tools/preview/build.sh` 用电脑上的编译器和模拟数据渲染全部页面，输出 PNG 到 `tools/preview/out/`。需要 clang 或 gcc、python3 + Pillow，并先运行一次 `pio pkg install` 下载 LVGL 源码。
+
+```sh
+cd GPSDashFirmware
+pio pkg install
+tools/preview/build.sh
+```
+
+界面改动后如需更新 README 截图，把 `tools/preview/out/` 下的 PNG 复制到根目录的 `docs/images/`。
+
 ## 按键操作
 
 KEY1 负责页面切换，KEY2 负责页面内功能。
@@ -80,7 +159,7 @@ KEY1 负责页面切换，KEY2 负责页面内功能。
 | SKY PLOT | 下一页 RAW DATA | 返回 SATELLITES | 切换卫星过滤 | - | - |
 | RAW DATA | 回到 MAIN | 返回 SKY PLOT | 暂停 / 继续 | 切换语句过滤（ALL/GGA/RMC/GSA/GSV） | 清空数据 |
 
-启动后停在 INIT 页面，收到有效 NMEA 语句后自动进入 MAIN，也可以按 KEY1 跳过等待。长按阈值 1 秒，双击间隔 300 毫秒，消抖 30 毫秒。
+启动后停在 INIT 页面，收到有效 NMEA 语句后自动进入 MAIN（INIT 至少显示 1.5 秒），也可以按 KEY1 跳过等待。长按阈值 1 秒，双击间隔 300 毫秒，消抖 30 毫秒。
 
 ## 外壳模型
 
