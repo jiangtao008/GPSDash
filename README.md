@@ -31,15 +31,16 @@
 
 ### 骑行 RIDE
 骑行时使用的页面。环形速度表显示当前速度和本次最高速度（琥珀色圆点），下方显示北京时间、骑行用时、距离和平均速度。用时只在定位有效、未暂停且速度不低于 2 km/h 时累计，平均速度不含停车时间；骑行统计独立于仪表盘的里程统计。KEY2 长按在自行车（0–50 km/h）、电动车（0–50 km/h，超过 `EBIKE_SPEED_LIMIT_KMH` 默认 25 km/h 时变红）、汽车（0–160 km/h，页名变为“驾驶”）之间切换，模式断电保存。
+以下为设计效果图（同一套 LVGL 配置渲染），详见 `aidlc-docs/骑行页面.md`。
 <table>
   <tr>
-    <td align="center"><img src="docs/images/1b_ride.png" width="240"><br>自行车</td>
-    <td align="center"><img src="docs/images/1b_ride_paused.png" width="240"><br>已暂停</td>
-    <td align="center"><img src="docs/images/1b_ride_nofix.png" width="240"><br>等待定位</td>
+    <td align="center"><img src="aidlc-docs/images/骑行页面/A1_gauge_bike.png" width="240"><br>自行车</td>
+    <td align="center"><img src="aidlc-docs/images/骑行页面/A4_gauge_paused.png" width="240"><br>已暂停</td>
+    <td align="center"><img src="aidlc-docs/images/骑行页面/A5_gauge_nofix.png" width="240"><br>等待定位</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/images/1b_ride_ebike_overspeed.png" width="240"><br>电动车超速</td>
-    <td align="center"><img src="docs/images/1b_ride_car.png" width="240"><br>汽车</td>
+    <td align="center"><img src="aidlc-docs/images/骑行页面/A2_gauge_ebike_overspeed.png" width="240"><br>电动车超速</td>
+    <td align="center"><img src="aidlc-docs/images/骑行页面/A3_gauge_car.png" width="240"><br>汽车</td>
   </tr>
 </table>
 ### 仪表盘 MAIN
