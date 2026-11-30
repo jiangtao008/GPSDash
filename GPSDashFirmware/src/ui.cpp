@@ -32,6 +32,9 @@ lv_obj_t *content, *chipDot, *chipLabel, *timeLabel, *hintLabel;
 const char *const *hints = nullptr;
 uint8_t hintCount = 0, hintIndex = 0;
 uint32_t lastUiMs = 0;
+// Page whose widgets are in Refs; set by uiShowPage() so building and
+// refreshing never depend on when the caller updates the global `page`.
+Page shownPage = INIT;
 
 // Widgets of the current page. Reset whenever a page is built.
 struct Refs {
@@ -271,9 +274,9 @@ lv_obj_t *buildFrame(const char *title, const char *const *pageHints, uint8_t pa
     // Status bar: icon + page title / time / fix chip
     text(scr, 10, 7, LV_SYMBOL_GPS, &ui_font_14, theme::kAccent);
     lv_obj_t *titleLabel = text(scr, 28, 6, title, &ui_font_14, theme::kText);
-    if (page == INIT) lv_obj_set_style_text_letter_space(titleLabel, 2, 0);
+    if (shownPage == INIT) lv_obj_set_style_text_letter_space(titleLabel, 2, 0);
     timeLabel = field(scr, 98, 9, 60, LV_TEXT_ALIGN_RIGHT, &lv_font_montserrat_12, theme::kText2);
-    if (page == INIT) lv_obj_add_flag(timeLabel, LV_OBJ_FLAG_HIDDEN);  // brand title needs the width
+    if (shownPage == INIT) lv_obj_add_flag(timeLabel, LV_OBJ_FLAG_HIDDEN);  // brand title needs the width
 
     lv_obj_t *chip = box(scr, 164, 5, 68, 20);
     lv_obj_set_style_radius(chip, LV_RADIUS_CIRCLE, 0);
@@ -293,10 +296,10 @@ lv_obj_t *buildFrame(const char *title, const char *const *pageHints, uint8_t pa
     lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
 
     // Footer: page indicator (MAIN..RAW) and rotating key hints
-    if (page != INIT) {
+    if (shownPage != INIT) {
         lv_coord_t x = 10;
         for (uint8_t p = MAIN; p <= RAW; p++) {
-            const bool active = p == page;
+            const bool active = p == shownPage;
             lv_obj_t *d = box(scr, x, 308, active ? 14 : 4, 4);
             lv_obj_set_style_radius(d, 2, 0);
             lv_obj_set_style_bg_color(d, c(active ? theme::kAccent : theme::kText3), 0);
@@ -578,9 +581,12 @@ void refreshFrame() {
     setColor(chipLabel, color);
     lv_obj_set_style_bg_color(chipDot, c(color), 0);
 
-    if (timeValid)
-        lv_label_set_text_fmt(timeLabel, "%02u:%02u:%02u", (unsigned)((hh + 8) % 24), (unsigned)mm, (unsigned)ss);
-    else
+    if (timeValid) {
+        // NMEA time is UTC; shift by the configured offset and wrap around midnight.
+        constexpr int kDayMinutes = 24 * 60;
+        const int local = ((hh * 60 + mm + UTC_OFFSET_MINUTES) % kDayMinutes + kDayMinutes) % kDayMinutes;
+        lv_label_set_text_fmt(timeLabel, "%02d:%02d:%02u", local / 60, local % 60, (unsigned)ss);
+    } else
         lv_label_set_text(timeLabel, "--:--:--");
 }
 
@@ -858,7 +864,7 @@ void refreshRaw() {
 
 void refreshPage() {
     refreshFrame();
-    switch (page) {
+    switch (shownPage) {
         case INIT: refreshInit(); break;
         case MAIN: refreshMain(); break;
         case SATELLITES: refreshSatellites(); break;
@@ -897,6 +903,7 @@ void uiInit() {
 void uiShowPage(Page p) {
     lv_obj_t *old = lv_scr_act();
     ui = Refs{};
+    shownPage = p;
     switch (p) {
         case INIT: buildInit(); break;
         case MAIN: buildMain(); break;

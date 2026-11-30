@@ -26,6 +26,8 @@ struct Sat {
 };
 
 static constexpr uint32_t GPS_BAUD = 9600;
+// Local time shown in the status bar = NMEA UTC time + this offset (UTC+8 by default).
+static constexpr int16_t UTC_OFFSET_MINUTES = 8 * 60;
 static constexpr uint8_t MAX_SATS = 40;
 static constexpr uint8_t HIST_LEN = 48;
 static constexpr uint8_t RAW_LINES = 17;
@@ -49,7 +51,8 @@ extern uint32_t speedN;
 extern float speedHist[HIST_LEN], altHist[HIST_LEN];
 extern uint8_t histAt, histN;
 
-// Receiver counters and raw sentences
+// Receiver counters and raw sentences. startMs is millis() at boot; main.cpp
+// aligns the LVGL tick to millis(), so ui.cpp may compare it with lv_tick_get().
 extern uint32_t rxBytes, nmeaCount, errCount, startMs, lastGpsMs;
 extern char rawLines[RAW_LINES][RAW_LINE_LEN];
 extern uint8_t rawAt;

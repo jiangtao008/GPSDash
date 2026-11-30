@@ -10,7 +10,6 @@
 
 // Board wiring from the requirements document. Change these only in this section.
 static constexpr int PIN_KEY1 = 13, PIN_KEY2 = 5, PIN_GPS_RX = 16, PIN_GPS_TX = 17;
-static constexpr uint16_t W = 240, H = 320;
 HardwareSerial GpsSerial(1);
 
 // ---- Shared state (declared in gps_state.h) ----
@@ -35,6 +34,10 @@ static constexpr uint32_t GPS_DATA_TIMEOUT_MS = 5000;
 static constexpr uint32_t SATELLITE_DATA_TIMEOUT_MS = 15000;
 static constexpr uint32_t SATELLITE_STALE_MS = 10000;  // drop satellites missing from GSV
 static constexpr uint32_t INIT_MIN_SHOW_MS = 1500;     // let the startup animation play
+static constexpr float MIN_MOVING_KMH = 2.0f;          // below this, position changes are GPS drift
+// GGA and RMC both report fix status; keep both and combine them so the
+// status does not flicker when one sentence of an epoch arrives before the other.
+static bool ggaFix = false, rmcFix = false;
 static uint16_t year = 0;
 static uint8_t month = 0, day = 0;
 static char sentence[160];
@@ -55,6 +58,9 @@ static double nmeaCoord(const char *v, const char *hem) {
     if (hem && (*hem == 'S' || *hem == 'W')) d = -d;
     return d;
 }
+
+// Empty NMEA fields mean "no value"; atof() would turn them into 0.
+static float fieldFloat(const char *v) { return (v && *v) ? (float)atof(v) : NAN; }
 
 static bool parseUtcTime(const char *value, uint8_t &hours, uint8_t &minutes, uint8_t &seconds) {
     if (!value || strlen(value) < 6) return false;
@@ -146,17 +152,22 @@ static void parseSentence(char *line) {
         lon = nmeaCoord(field[4], field[5]);
         quality = atoi(field[6]);
         used = atoi(field[7]);
-        hdop = atof(field[8]);
-        alt = atof(field[9]);
-        fix = quality > 0;
+        hdop = fieldFloat(field[8]);
+        alt = fieldFloat(field[9]);
+        ggaFix = quality > 0;
+        fix = ggaFix || rmcFix;
     } else if (!strcmp(type, "RMC") && n > 9) {
         parseUtcTime(field[1], hh, mm, ss);
-        fix = field[2][0] == 'A';
+        rmcFix = field[2][0] == 'A';
+        fix = ggaFix || rmcFix;
         lat = nmeaCoord(field[3], field[4]);
         lon = nmeaCoord(field[5], field[6]);
-        float knots = atof(field[7]);
-        speed = knots * 1.852f;
-        course = atof(field[8]);
+        // Speed and course come from RMC and VTG; an empty field must not
+        // overwrite the value the other sentence just delivered.
+        const float knots = fieldFloat(field[7]);
+        if (isfinite(knots)) speed = knots * 1.852f;
+        const float rmcCourse = fieldFloat(field[8]);
+        if (isfinite(rmcCourse)) course = rmcCourse;
         if (strlen(field[9]) >= 6) {
             day = atoi(field[9]);
             month = atoi(field[9] + 2);
@@ -169,9 +180,9 @@ static void parseSentence(char *line) {
         if (!lastSentenceWasGsa)
             for (uint8_t i = 0; i < satCount; i++) sats[i].inUse = false;
         mode = atoi(field[2]);
-        pdop = atof(field[15]);
-        hdop = atof(field[16]);
-        vdop = atof(field[17]);
+        pdop = fieldFloat(field[15]);
+        hdop = fieldFloat(field[16]);
+        vdop = fieldFloat(field[17]);
         uint8_t gsaCons = talkerConstellation(talker);
         if (gsaCons == CONS_UNKNOWN && n >= 19) {
             // NMEA 4.10 system ID: 1 GPS, 2 GLONASS, 3 Galileo, 4 BeiDou, 5 QZSS.
@@ -214,8 +225,10 @@ static void parseSentence(char *line) {
             s->seenMs = now;
         }
     } else if (!strcmp(type, "VTG") && n > 7) {
-        course = atof(field[1]);
-        speed = atof(field[7]);
+        const float vtgCourse = fieldFloat(field[1]);
+        if (isfinite(vtgCourse)) course = vtgCourse;
+        const float kmh = fieldFloat(field[7]);
+        if (isfinite(kmh)) speed = kmh;
     } else if (!strcmp(type, "ZDA") && n > 4) {
         parseUtcTime(field[1], hh, mm, ss);
         day = atoi(field[2]);
@@ -318,7 +331,9 @@ static void resetStats() {
 static void handleKeys() {
     uint32_t now = millis();
     Ev a = updateKey(k1, now, false);
-    Ev b = updateKey(k2, now, true);
+    // K2 double click only has a function on MAIN and RAW; elsewhere report
+    // a click on release instead of waiting out the double-click window.
+    Ev b = updateKey(k2, now, page == MAIN || page == RAW);
 
     // On the startup screen, leave as soon as the active-high KEY1 press is
     // debounced. Consume its release so it does not also advance another page.
@@ -343,6 +358,11 @@ static void handleKeys() {
         else if (pageAtKeyEvent == SKY) setPage(SATELLITES);
         else if (pageAtKeyEvent == RAW) setPage(SKY);
     }
+    // A K2 click made on the previous page must not act on the new one.
+    if (page != pageAtKeyEvent) {
+        k2.clickPending = false;
+        b = EV_NONE;
+    }
     if (b == EV_SHORT) {
         if (page == MAIN) curvePaused = !curvePaused;
         else if (page == SATELLITES || page == SKY) filter = (Filter)((filter + 1) % 3);
@@ -363,7 +383,8 @@ static void expireLiveData() {
     const uint32_t now = millis();
 
     if (lastGpsMs != 0 && now - lastGpsMs > GPS_DATA_TIMEOUT_MS) {
-        fix = false;
+        fix = ggaFix = rmcFix = false;
+        timeValid = false;
         quality = 0;
         mode = 0;
         used = 0;
@@ -406,7 +427,7 @@ static void statsTick() {
     if (now - lastStatsMs < 1000) return;
     lastStatsMs = now;
     if (!fix || now - lastGpsMs > 2500) {
-        fix = false;
+        fix = ggaFix = rmcFix = false;
         return;
     }
     if (speed > maxSpeed) maxSpeed = speed;
@@ -414,7 +435,9 @@ static void statsTick() {
     speedN++;
     static double oldLat = NAN, oldLon = NAN;
     if (isfinite(lat) && isfinite(lon)) {
-        if (isfinite(oldLat)) {
+        // The reference point still follows the position while standing
+        // still, so drift is never added up and counted later.
+        if (isfinite(oldLat) && speed >= MIN_MOVING_KMH) {
             double r = 6371.0, p1 = oldLat * PI / 180, p2 = lat * PI / 180, dp = p2 - p1,
                    dl = (lon - oldLon) * PI / 180;
             double a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2);
@@ -439,15 +462,20 @@ void setup() {
     pinMode(PIN_KEY2, INPUT_PULLUP);
     displayBegin();
     lv_init();
+    // Start the LVGL tick at millis() instead of 0, so both clocks agree
+    // (ui.cpp computes the startup elapsed time from lv_tick_get() - startMs).
     lastLvglTickMs = millis();
-    static lv_color_t buf1[W * 32];
-    static lv_color_t buf2[W * 32];
+    lv_tick_inc(lastLvglTickMs);
+    // Two buffers: LVGL renders into one while SPI DMA sends the other. DMA
+    // reads them directly, so they must stay in internal RAM (static .bss).
+    static lv_color_t buf1[kDisplayBufferPixels] __attribute__((aligned(4)));
+    static lv_color_t buf2[kDisplayBufferPixels] __attribute__((aligned(4)));
     static lv_disp_draw_buf_t draw;
-    lv_disp_draw_buf_init(&draw, buf1, buf2, W * 32);
+    lv_disp_draw_buf_init(&draw, buf1, buf2, kDisplayBufferPixels);
     static lv_disp_drv_t drv;
     lv_disp_drv_init(&drv);
-    drv.hor_res = W;
-    drv.ver_res = H;
+    drv.hor_res = kDisplayWidth;
+    drv.ver_res = kDisplayHeight;
     drv.flush_cb = displayFlush;
     drv.draw_buf = &draw;
     lv_disp_drv_register(&drv);

@@ -25,7 +25,7 @@ pio device monitor
 
 ## Hardware adapter note
 
-The display adapter in `src/display_driver.cpp` follows the verified ST7789 raw-SPI initialization in `/Users/tao/project/HouseTemp/ble_gateway`: GPIO 7–12, 20 MHz SPI, RGB565, `RAMCTRL (0x0A, 0x82)`, and inversion enabled. LVGL uses the same 240×320 display and flush callback pattern. If the reference project changes its panel setup, update this adapter only.
+The display adapter in `src/display_driver.cpp` follows the verified ST7789 raw-SPI initialization in `/Users/tao/project/HouseTemp/ble_gateway`: GPIO 7–12, RGB565, `RAMCTRL (0x0A, 0x82)`, and inversion enabled. Pixels are sent with ESP-IDF `spi_master` DMA at 40 MHz (the reference project uses 20 MHz; lower `kSpiFrequency` if the panel shows noise). The flush returns immediately and the SPI interrupt calls `lv_disp_flush_ready()`, so LVGL renders into one draw buffer while the other is being sent. If the reference project changes its panel setup, update this adapter only.
 
 This is a first integrated firmware baseline. GPS module sentence output, LCD controller, and the reserved GPIO assignments should be checked against the actual board/module before flashing. The requirements document itself marks several hardware details as pending confirmation.
 
