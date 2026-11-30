@@ -2,6 +2,7 @@
 #include <lvgl.h>
 #include <math.h>
 #include <stdio.h>
+#include <initializer_list>
 #include <string.h>
 
 #include "display_driver.h"
@@ -11,6 +12,17 @@
 // Board wiring from the requirements document. Change these only in this section.
 static constexpr int PIN_KEY1 = 13, PIN_KEY2 = 5, PIN_GPS_RX = 16, PIN_GPS_TX = 17;
 HardwareSerial GpsSerial(1);
+
+// ---- Screen sleep ----
+// 无按键操作超过 SCREEN_SLEEP_TIMEOUT_MS 后熄屏（关背光 + 面板休眠）以省电；
+// 熄屏后按任意键只亮屏，不执行按键功能。设 SCREEN_SLEEP_ENABLED 为 0 可关闭熄屏。
+// 两个宏也可在 platformio.ini 的 build_flags 中覆盖，例如 -DSCREEN_SLEEP_ENABLED=0。
+#ifndef SCREEN_SLEEP_ENABLED
+#define SCREEN_SLEEP_ENABLED 1
+#endif
+#ifndef SCREEN_SLEEP_TIMEOUT_MS
+#define SCREEN_SLEEP_TIMEOUT_MS 120000UL  // 120 s
+#endif
 
 // ---- Shared state (declared in gps_state.h) ----
 Sat sats[MAX_SATS];
@@ -44,6 +56,8 @@ static char sentence[160];
 static uint8_t sentenceLen = 0;
 static bool lastSentenceWasGsa = false;
 static uint32_t lastLvglTickMs = 0;
+static bool screenAsleep = false;  // stays false when SCREEN_SLEEP_ENABLED is 0
+static uint32_t lastKeyActivityMs = 0;
 
 static void setPage(Page p) {
     page = p;
@@ -335,9 +349,28 @@ static void handleKeys() {
     // a click on release instead of waiting out the double-click window.
     Ev b = updateKey(k2, now, page == MAIN || page == RAW);
 
+#if SCREEN_SLEEP_ENABLED
+    // A held key counts as activity, so the screen never sleeps mid-press.
+    if (k1.stablePressed || k2.stablePressed) lastKeyActivityMs = now;
+    if (screenAsleep) {
+        if (!k1.stablePressed && !k2.stablePressed) return;
+        // The waking press only turns the screen on: mark it consumed so its
+        // release and hold produce no click, double click or long press.
+        for (Key *key : {&k1, &k2}) {
+            if (key->stablePressed) key->longSent = true;
+            key->clickPending = false;
+        }
+        displaySetSleep(false);
+        screenAsleep = false;
+        Serial.println("[screen] key pressed; screen on");
+        return;
+    }
+#endif
+
     // On the startup screen, leave as soon as the active-high KEY1 press is
     // debounced. Consume its release so it does not also advance another page.
-    if (page == INIT && k1.stablePressed) {
+    // A press already consumed (e.g. the one that woke the screen) is skipped.
+    if (page == INIT && k1.stablePressed && !k1.longSent) {
         k1.longSent = true;
         Serial.println("[button] KEY1 GPIO13 pressed; opening MAIN");
         setPage(MAIN);
@@ -483,6 +516,7 @@ void setup() {
     GpsSerial.setRxBufferSize(1024);
     GpsSerial.begin(GPS_BAUD, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
     lastStatsMs = millis();
+    lastKeyActivityMs = millis();
     uiInit();
     setPage(INIT);
 }
@@ -496,11 +530,21 @@ void loop() {
     // Leave the startup page once NMEA data arrives, after the intro has played.
     if (page == INIT && (fix || nmeaCount > 0) && millis() - pageShownMs >= INIT_MIN_SHOW_MS) setPage(MAIN);
 
-    uiUpdate();
-
     const uint32_t now = millis();
+#if SCREEN_SLEEP_ENABLED
+    if (!screenAsleep && now - lastKeyActivityMs >= SCREEN_SLEEP_TIMEOUT_MS) {
+        displaySetSleep(true);
+        screenAsleep = true;
+        Serial.println("[screen] no key activity; screen off");
+    }
+#endif
+
+    // Keep the LVGL tick running while asleep; only skip refreshing and rendering.
     lv_tick_inc(now - lastLvglTickMs);
     lastLvglTickMs = now;
-    lv_timer_handler();
+    if (!screenAsleep) {
+        uiUpdate();
+        lv_timer_handler();
+    }
     delay(5);
 }

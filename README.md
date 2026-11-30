@@ -11,6 +11,7 @@
 - 按星座区分卫星（GPS / 北斗 / GLONASS / Galileo / QZSS / SBAS），信号强度和天空图可按 全部 / GPS / 北斗 过滤
 - 原始 NMEA 数据查看，可暂停、按语句类型过滤
 - 数据超时处理：5 秒无有效 NMEA 时清除定位数据，15 秒无 GSV 时清除卫星数据；行程统计和接收计数保留
+- 自动熄屏省电：120 秒无按键操作后关闭背光并让屏幕休眠，按任意键亮屏；熄屏期间 GPS 接收和统计照常进行，可用宏关闭
 
 ## 界面预览
 
@@ -160,6 +161,19 @@ KEY1 负责页面切换，KEY2 负责页面内功能。
 | RAW DATA | 回到 MAIN | 返回 SKY PLOT | 暂停 / 继续 | 切换语句过滤（ALL/GGA/RMC/GSA/GSV） | 清空数据 |
 
 启动后停在 INIT 页面，收到有效 NMEA 语句后自动进入 MAIN（INIT 至少显示 1.5 秒），也可以按 KEY1 跳过等待。长按阈值 1 秒，双击间隔 300 毫秒，消抖 30 毫秒。
+
+### 自动熄屏
+
+120 秒没有按键操作时自动熄屏（关背光 + 屏幕休眠）。熄屏后按 KEY1 或 KEY2 的第一下只负责亮屏，不执行上表中的功能；亮屏后再按才是正常操作。熄屏期间 GPS 接收、行程统计和曲线记录不中断。
+
+开关和时长在 `src/main.cpp` 顶部：
+
+| 宏 | 默认值 | 说明 |
+|---|---|---|
+| `SCREEN_SLEEP_ENABLED` | `1` | 设为 `0` 关闭熄屏 |
+| `SCREEN_SLEEP_TIMEOUT_MS` | `120000UL` | 无操作多久后熄屏（毫秒） |
+
+也可以不改源码，在 `platformio.ini` 的 `build_flags` 中加 `-DSCREEN_SLEEP_ENABLED=0` 或 `-DSCREEN_SLEEP_TIMEOUT_MS=60000UL` 覆盖。设计说明见 [aidlc-docs/自动熄屏省电.md](aidlc-docs/自动熄屏省电.md)。
 
 ## 外壳模型
 

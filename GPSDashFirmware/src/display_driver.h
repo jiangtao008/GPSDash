@@ -17,3 +17,7 @@ constexpr uint32_t kDisplayBufferPixels = kDisplayWidth * 32;
 void displayBegin();
 // LVGL flush_cb. Draw buffers must be in DMA-capable internal RAM.
 void displayFlush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels);
+// Screen off (backlight off + panel sleep in) or back on. The panel keeps its
+// frame memory while asleep, so the last frame reappears without a redraw.
+// Waits for a running flush first; do not call while lv_timer_handler() runs.
+void displaySetSleep(bool sleep);

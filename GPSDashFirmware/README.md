@@ -22,6 +22,7 @@ pio device monitor
 - Basic speed, distance, and history tracking; satellite signal and sky-position display.
 - Non-blocking debounced keys with short, long, and double-click actions.
 - GPS reception continues while changing screens or pausing the RAW view.
+- Screen sleep: after `SCREEN_SLEEP_TIMEOUT_MS` (default 120 s) without key activity, the backlight turns off and the ST7789 enters sleep (`displaySetSleep()`); LVGL rendering stops while GPS parsing and trip statistics keep running. The first key press only wakes the screen and triggers no key action. Set `SCREEN_SLEEP_ENABLED` to `0` at the top of `src/main.cpp` (or `-DSCREEN_SLEEP_ENABLED=0` in `build_flags`) to disable it. Design: `../aidlc-docs/自动熄屏省电.md`.
 
 ## Hardware adapter note
 

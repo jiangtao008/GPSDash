@@ -42,7 +42,7 @@ void postTransfer(spi_transaction_t *t) {
     if (flags & kFlushDone) lv_disp_flush_ready(flushDriver);
 }
 
-// Blocking transfer, used only during panel initialisation.
+// Blocking transfer, used for panel initialisation and sleep / wake commands.
 void sendBlocking(uintptr_t flags, uint8_t value) {
     spi_transaction_t t = {};
     t.flags = SPI_TRANS_USE_TXDATA;
@@ -158,5 +158,22 @@ void displayFlush(
     for (spi_transaction_t &t : flushTrans) {
         ESP_ERROR_CHECK(spi_device_queue_trans(device, &t, portMAX_DELAY));
         pendingTrans++;
+    }
+}
+
+void displaySetSleep(bool sleep) {
+    // Blocking commands must not interleave with a queued DMA flush; let it finish.
+    spi_transaction_t *done = nullptr;
+    for (; pendingTrans; --pendingTrans) spi_device_get_trans_result(device, &done, portMAX_DELAY);
+
+    if (sleep) {
+        digitalWrite(kBacklightPin, LOW);
+        writeCommand(0x28);  // Display off
+        writeCommand(0x10);  // Sleep in
+    } else {
+        writeCommand(0x11);  // Sleep out
+        delay(120);          // ST7789 needs 120 ms after sleep out to stabilise
+        writeCommand(0x29);  // Display on
+        digitalWrite(kBacklightPin, HIGH);
     }
 }
